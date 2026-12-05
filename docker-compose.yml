@@ -1,0 +1,52 @@
+# StockPulse (MERN) — run everything with:  docker compose up --build
+# Open http://localhost:3000
+# docker compose up -d
+
+services:
+  mongo:
+    image: mongo:7
+    # A single-node replica set: MongoDB multi-document transactions (used for atomic billing + FIFO stock) require one.
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    restart: unless-stopped
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: >
+        mongosh --quiet --eval
+        "try { quit(rs.status().ok === 1 ? 0 : 1) } catch (e) { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongo:27017'}]}); quit(1) }"
+      interval: 5s
+      timeout: 10s
+      retries: 20
+      start_period: 5s
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      mongo:
+        condition: service_healthy
+    environment:
+      MONGO_URI: mongodb://mongo:27017/stockpulse?replicaSet=rs0
+      PORT: 4000
+      JWT_SECRET: ${JWT_SECRET:-change-this-secret-before-deploying}
+      STAFF_INVITE_CODE: ${STAFF_INVITE_CODE:-stockpulse-staff}
+      SEED_DEMO_DATA: ${SEED_DEMO_DATA:-true}
+      USE_TRANSACTIONS: "true"
+      CORS_ORIGIN: "*"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:4000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "${WEB_PORT:-3000}:80"
+
+volumes:
+  mongo_data:
